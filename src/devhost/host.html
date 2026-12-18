@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Lottie Studio — Dev Host</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f3f4f6;
+        --panel: #ffffff;
+        --border: #e5e7eb;
+        --text: #111827;
+        --muted: #6b7280;
+        --blue: #4f46e5;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 14px 20px;
+        border-bottom: 1px solid var(--border);
+        background: var(--panel);
+        position: sticky;
+        top: 0;
+        z-index: 5;
+      }
+      header h1 { margin: 0; font-size: 15px; font-weight: 650; }
+      header p { margin: 0; font-size: 12px; color: var(--muted); }
+      .badge {
+        font-size: 11px;
+        color: var(--blue);
+        background: #eef2ff;
+        border-radius: 999px;
+        padding: 2px 9px;
+        white-space: nowrap;
+      }
+      main {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 16px 20px 40px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 12px 14px;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+      label { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+      select {
+        font: inherit;
+        font-size: 12px;
+        padding: 5px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: #fff;
+        max-width: 320px;
+      }
+      button {
+        font: inherit;
+        font-size: 12px;
+        padding: 6px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: #fff;
+        cursor: pointer;
+      }
+      button.primary {
+        color: #fff;
+        background: var(--blue);
+        border-color: transparent;
+      }
+      button:disabled { opacity: 0.5; cursor: default; }
+      #status { font-size: 12px; color: var(--muted); margin-left: auto; }
+      #frame-host {
+        background: #fff;
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        overflow: hidden;
+        min-height: 300px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--muted);
+        font-size: 12px;
+        padding: 0;
+      }
+      #frame-host iframe { display: block; }
+      #agent-log {
+        max-height: 260px;
+        overflow: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 11.5px;
+      }
+      .log-entry {
+        padding: 5px 8px;
+        border-radius: 7px;
+        background: #f9fafb;
+        border: 1px solid #f3f4f6;
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+      }
+      .log-entry.model { background: #eef2ff; border-color: #e0e7ff; }
+      .log-entry.context { background: #ecfdf5; border-color: #d1fae5; }
+      .log-entry.message { background: #fff7ed; border-color: #ffedd5; }
+      .hint { margin: 0; font-size: 11px; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Lottie Studio — MCP App dev host</h1>
+        <p>Simulates an agent host over the real MCP Apps protocol (AppBridge + in-process MCP client).</p>
+      </div>
+      <span class="badge">dev only</span>
+    </header>
+    <main>
+      <section class="panel">
+        <div class="row">
+          <label>
+            Template
+            <select id="template-select" aria-label="Template"></select>
+          </label>
+          <button id="create-btn" class="primary" type="button">Create preview (agent call)</button>
+          <button id="model-update-btn" type="button">Model: update accent + duration</button>
+          <span id="status">Starting…</span>
+        </div>
+        <p class="hint">
+          The agent calls <code>create_motion</code> here. The preview below is the real MCP App talking
+          through postMessage; its tool calls, model-context updates and messages show up in the log.
+        </p>
+      </section>
+
+      <section id="frame-host" aria-label="MCP App preview">
+        No preview yet.
+      </section>
+
+      <section class="panel">
+        <div class="row" style="margin-bottom: 8px">
+          <strong style="font-size: 12px">Agent-side log</strong>
+          <span class="hint">what the host / model would see</span>
+        </div>
+        <div id="agent-log" aria-live="polite"></div>
+      </section>
+    </main>
+    <script type="module" src="/host.js"></script>
+  </body>
+</html>

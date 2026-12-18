@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Lottie Studio</title>
+  </head>
+  <body>
+    <div id="app" class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="mark" aria-hidden="true"></div>
+          <div class="brand-text">
+            <span class="kicker">Lottie Studio</span>
+            <h1 id="motion-name">Preparing preview…</h1>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span id="revision" class="chip" hidden>rev 1</span>
+          <button
+            id="fullscreen-btn"
+            class="icon-button"
+            type="button"
+            title="Toggle fullscreen"
+            aria-label="Toggle fullscreen"
+            hidden
+          >
+            ⤢
+          </button>
+        </div>
+      </header>
+
+      <div id="error-banner" class="banner error" role="alert" hidden></div>
+
+      <main class="layout">
+        <section class="preview-column" aria-label="Preview">
+          <div class="stage-wrap">
+            <div id="stage" class="stage bg-checker">
+              <div id="lottie" class="lottie" role="img" aria-label="Animation preview"></div>
+              <div id="stage-placeholder" class="stage-placeholder">Preparing preview…</div>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="transport">
+              <button id="play-btn" class="icon-button" type="button" aria-label="Play">▶</button>
+              <button id="restart-btn" class="icon-button" type="button" aria-label="Replay">↺</button>
+              <input
+                id="scrubber"
+                class="scrubber"
+                type="range"
+                min="0"
+                max="100"
+                step="0.1"
+                value="0"
+                aria-label="Timeline"
+              />
+              <span id="time" class="time">0.00s</span>
+            </div>
+            <div class="toolbar-groups">
+              <div class="segmented" id="stage-bg" role="group" aria-label="Stage backdrop">
+                <button type="button" data-bg="checker" class="is-active">Checker</button>
+                <button type="button" data-bg="light">Light</button>
+                <button type="button" data-bg="dark">Dark</button>
+              </div>
+              <div class="segmented" id="speed" role="group" aria-label="Playback speed">
+                <button type="button" data-speed="0.5">0.5×</button>
+                <button type="button" data-speed="1" class="is-active">1×</button>
+                <button type="button" data-speed="2">2×</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="quality-chips" class="chips" aria-label="Quality"></div>
+          <div id="warnings" class="warnings" hidden></div>
+        </section>
+
+        <aside class="inspector" aria-label="Tune">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Template</h2>
+              <span id="dirty-badge" class="dirty" hidden>Unsaved</span>
+            </div>
+            <label class="field">
+              <span>Template</span>
+              <select id="template-select"></select>
+            </label>
+            <p id="template-hint" class="hint"></p>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Brand &amp; motion</h2>
+            </div>
+            <div class="colors">
+              <label class="color-field">
+                <input id="color-primary" type="color" aria-label="Primary color" />
+                <span>Primary</span>
+              </label>
+              <label class="color-field">
+                <input id="color-secondary" type="color" aria-label="Secondary color" />
+                <span>Secondary</span>
+              </label>
+              <label class="color-field">
+                <input id="color-accent" type="color" aria-label="Accent color" />
+                <span>Accent</span>
+              </label>
+            </div>
+            <label class="field">
+              <span>Duration <output id="duration-value">1.4s</output></span>
+              <input id="duration" type="range" min="0.4" max="4" step="0.1" />
+            </label>
+            <div class="field-row">
+              <label class="field">
+                <span>Canvas</span>
+                <select id="size-select"></select>
+              </label>
+              <label class="field">
+                <span>Easing</span>
+                <select id="easing-select">
+                  <option value="gentle">Gentle</option>
+                  <option value="standard">Standard</option>
+                  <option value="snappy">Snappy</option>
+                </select>
+              </label>
+            </div>
+            <div class="field-row">
+              <label class="field">
+                <span>Background</span>
+                <select id="background-select">
+                  <option value="transparent">Transparent</option>
+                  <option value="#ffffff">White</option>
+                  <option value="#0f172a">Dark</option>
+                  <option value="custom">Custom…</option>
+                </select>
+              </label>
+              <label class="field" id="bg-custom-field" hidden>
+                <span>Custom color</span>
+                <input id="bg-custom" type="color" value="#ffffff" />
+              </label>
+            </div>
+            <label class="check">
+              <input id="loop" type="checkbox" />
+              <span>Loop playback</span>
+            </label>
+          </section>
+
+          <section class="panel" id="params-panel">
+            <div class="panel-head">
+              <h2>Template options</h2>
+            </div>
+            <div id="params" class="params"></div>
+          </section>
+
+          <div class="actions">
+            <button id="apply-btn" class="button primary" type="button">Update preview</button>
+            <button id="reset-btn" class="button" type="button">Reset</button>
+          </div>
+          <p id="sync-note" class="hint"></p>
+        </aside>
+      </main>
+
+      <footer class="footer">
+        <div class="export-bar">
+          <button id="export-btn" class="button primary" type="button">Export JSON + React</button>
+          <button id="insert-btn" class="button" type="button">Ask agent to integrate</button>
+          <span id="export-status" class="hint"></span>
+        </div>
+        <div id="export-result" class="export" hidden>
+          <ul id="export-files" class="file-list"></ul>
+          <details id="code-details">
+            <summary>React component</summary>
+            <div class="code-head">
+              <span id="code-filename" class="mono"></span>
+              <button id="copy-btn" class="button small" type="button">Copy</button>
+            </div>
+            <pre><code id="code-block"></code></pre>
+          </details>
+        </div>
+      </footer>
+
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+      <div id="loading" class="loading" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="loading-text">Loading…</span>
+      </div>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
