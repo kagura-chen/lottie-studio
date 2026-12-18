@@ -665,10 +665,28 @@ input[type="range"] {
   line-height: 1.45;
 }
 
+.banner[hidden] {
+  display: none;
+}
+
 .banner.error {
   background: var(--ls-danger-bg);
   color: var(--ls-danger-text);
   border: 1px solid currentColor;
+}
+
+.banner.info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--ls-surface-2);
+  color: var(--ls-text);
+  border: 1px solid var(--ls-border);
+}
+
+.banner.info .button {
+  flex: 0 0 auto;
 }
 
 .toast {

@@ -220,7 +220,11 @@ async function modelUpdate(): Promise<void> {
       setStatus("update_motion failed");
       return;
     }
-    await mountPreview(call);
+    const revision = call.toolResult.structuredContent?.revision;
+    log("update", `update_motion -> rev ${String(revision ?? "?")}; the open preview should refresh live`);
+    setStatus(
+      `Model updated ${currentMotionId}${typeof revision === "number" ? ` (rev ${revision})` : ""}`,
+    );
   } catch (error) {
     log("error", String(error));
   } finally {

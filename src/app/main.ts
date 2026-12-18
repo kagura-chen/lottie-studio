@@ -28,6 +28,9 @@ const elements = {
   revision: $<HTMLSpanElement>("revision"),
   fullscreen: $<HTMLButtonElement>("fullscreen-btn"),
   error: $<HTMLDivElement>("error-banner"),
+  updateBanner: $<HTMLDivElement>("update-banner"),
+  updateBannerText: $<HTMLSpanElement>("update-banner-text"),
+  reloadBtn: $<HTMLButtonElement>("reload-btn"),
   stage: $<HTMLDivElement>("stage"),
   lottie: $<HTMLDivElement>("lottie"),
   placeholder: $<HTMLDivElement>("stage-placeholder"),
@@ -92,6 +95,7 @@ interface AppState {
   fullscreenAvailable: boolean;
   busy: boolean;
   exportResult: UIExportResult | null;
+  seenRevision: number;
   loadToken: number;
   toastTimer: number | undefined;
 }
@@ -113,11 +117,13 @@ const state: AppState = {
   fullscreenAvailable: false,
   busy: false,
   exportResult: null,
+  seenRevision: 0,
   loadToken: 0,
   toastTimer: undefined,
 };
 
 let animation: AnimationItem | null = null;
+let pollToken = 0;
 
 function cloneSpec(spec: UISpec): UISpec {
   return {
@@ -141,6 +147,75 @@ function resultText(result: { content?: unknown }): string {
     .filter((block) => block.type === "text")
     .map((block) => block.text ?? "")
     .join("\n");
+}
+
+interface ToolErrorInfo {
+  code?: string;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+function errorInfo(result: {
+  content?: unknown;
+  structuredContent?: unknown;
+  isError?: boolean;
+}): ToolErrorInfo {
+  const structured =
+    result.structuredContent && typeof result.structuredContent === "object"
+      ? (result.structuredContent as Record<string, unknown>)
+      : undefined;
+  const error =
+    structured && typeof structured === "object"
+      ? (structured.error as Record<string, unknown> | undefined)
+      : undefined;
+  if (error && typeof error === "object") {
+    const code = typeof error.code === "string" ? error.code : undefined;
+    const message =
+      typeof error.message === "string" && error.message.trim()
+        ? error.message
+        : resultText(result);
+    const details =
+      error.details && typeof error.details === "object"
+        ? (error.details as Record<string, unknown>)
+        : undefined;
+    return { code, message: message || "The tool returned an error.", details };
+  }
+  return { message: resultText(result) || "The tool returned an error." };
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function showUpdateBanner(message: string): void {
+  elements.updateBannerText.textContent = message;
+  elements.updateBanner.hidden = false;
+}
+
+function hideUpdateBanner(): void {
+  elements.updateBanner.hidden = true;
+  elements.updateBannerText.textContent = "";
+}
+
+function handleActionError(result: {
+  content?: unknown;
+  structuredContent?: unknown;
+  isError?: boolean;
+}): void {
+  const info = errorInfo(result);
+  if (info.code === "REVISION_CONFLICT") {
+    const currentRevision =
+      typeof info.details?.currentRevision === "number"
+        ? info.details.currentRevision
+        : (state.motion?.spec.revision ?? 0);
+    state.seenRevision = Math.max(state.seenRevision, currentRevision);
+    showUpdateBanner(
+      `This motion changed on the server (rev ${currentRevision}). Reload to see the latest version before applying your edits.`,
+    );
+    toast("The motion changed on the server");
+    return;
+  }
+  showError(info.message);
 }
 
 function showError(message?: string): void {
@@ -595,7 +670,7 @@ async function loadMotion(motionId: string): Promise<boolean> {
     });
     await templatesPromise;
     if (result.isError) {
-      throw new Error(resultText(result) || "Could not load the motion.");
+      throw new Error(errorInfo(result).message);
     }
     const payload = result.structuredContent as unknown as {
       motion?: UIMotion;
@@ -606,17 +681,85 @@ async function loadMotion(motionId: string): Promise<boolean> {
     if (token !== state.loadToken) return false;
     state.motion = payload.motion;
     state.draft = cloneSpec(payload.motion.spec);
+    state.seenRevision = payload.motion.spec.revision;
     state.exportResult = null;
     state.playing = false;
     state.scrubbing = false;
+    hideUpdateBanner();
     showError();
     renderAll();
+    persistViewState(motionId);
+    void startLiveSync(motionId);
     return true;
   } catch (error) {
     if (token === state.loadToken) showError(errorMessage(error));
     return false;
   } finally {
     if (token === state.loadToken) setLoading(false);
+  }
+}
+
+function persistViewState(motionId: string): void {
+  try {
+    const capability = app.getHostCapabilities()?.viewState;
+    if (!capability || capability.readOnly) return;
+    void app.setViewState({ version: 1, motionId }).catch(() => {});
+  } catch {
+    // View-state persistence is optional; the host may not support it.
+  }
+}
+
+function stopLiveSync(): void {
+  pollToken += 1;
+}
+
+/**
+ * Keep the open preview in sync with model-initiated updates. This mirrors
+ * the long-poll loop Atlas uses for its board view, scoped to one motion.
+ */
+async function startLiveSync(motionId: string): Promise<void> {
+  const token = ++pollToken;
+  while (token === pollToken) {
+    if (!state.motion || state.motion.spec.id !== motionId) return;
+    const afterRevision = state.seenRevision;
+    let result: Awaited<ReturnType<typeof app.callServerTool>>;
+    try {
+      result = await app.callServerTool({
+        name: "wait_motion_events",
+        arguments: { motionId, afterRevision, timeoutMs: 20000 },
+      });
+    } catch {
+      if (token !== pollToken) return;
+      await delay(2000);
+      continue;
+    }
+    if (token !== pollToken) return;
+    if (result.isError) {
+      await delay(2000);
+      continue;
+    }
+    const payload = result.structuredContent as unknown as {
+      revision?: unknown;
+      changed?: unknown;
+    };
+    const revision = typeof payload?.revision === "number" ? payload.revision : afterRevision;
+    if (payload?.changed === true && revision > state.seenRevision) {
+      if (state.busy) {
+        await delay(250);
+        continue;
+      }
+      state.seenRevision = revision;
+      const dirty = Object.keys(computeChanges()).length > 0;
+      if (!dirty) {
+        const loaded = await loadMotion(motionId);
+        if (loaded || token !== pollToken) return;
+        await delay(2000);
+      } else {
+        showUpdateBanner(
+          `The agent updated this motion (rev ${revision}). You have unsaved changes; reload to see the latest version.`,
+        );
+      }
+    }
   }
 }
 
@@ -667,10 +810,15 @@ async function applyDraft(): Promise<void> {
   try {
     const result = await app.callServerTool({
       name: "update_motion",
-      arguments: { motionId: motion.spec.id, changes },
+      arguments: {
+        motionId: motion.spec.id,
+        changes,
+        expectedRevision: motion.spec.revision,
+      },
     });
     if (result.isError) {
-      throw new Error(resultText(result) || "Could not update the motion.");
+      handleActionError(result);
+      return;
     }
     const loaded = await loadMotion(motion.spec.id);
     if (!loaded) {
@@ -691,11 +839,26 @@ async function applyDraft(): Promise<void> {
 
 function resetDraft(): void {
   if (!state.motion) return;
+  if (state.seenRevision > state.motion.spec.revision) {
+    void loadMotion(state.motion.spec.id);
+    return;
+  }
   state.draft = cloneSpec(state.motion.spec);
+  hideUpdateBanner();
   renderHeader();
   renderControls();
   updateActionState();
   elements.syncNote.textContent = "";
+}
+
+function reloadLatest(): void {
+  if (!state.motion) return;
+  void loadMotion(state.motion.spec.id);
+}
+
+function shutdown(): void {
+  stopLiveSync();
+  destroyAnimation();
 }
 
 async function runExport(): Promise<UIExportResult | null> {
@@ -711,7 +874,7 @@ async function runExport(): Promise<UIExportResult | null> {
       arguments: { motionId: motion.spec.id, format: "react" },
     });
     if (result.isError) {
-      throw new Error(resultText(result) || "Export failed.");
+      throw new Error(errorInfo(result).message);
     }
     const payload = result.structuredContent as unknown as UIExportResult;
     if (!payload?.files) throw new Error("Export returned no files.");
@@ -956,6 +1119,7 @@ function wireEvents(): void {
     void applyDraft();
   });
   elements.reset.addEventListener("click", resetDraft);
+  elements.reloadBtn.addEventListener("click", reloadLatest);
   elements.exportBtn.addEventListener("click", () => {
     void runExport();
   });
@@ -975,7 +1139,7 @@ function wireEvents(): void {
       toast("The host declined the display mode change");
     }
   });
-  window.addEventListener("pagehide", destroyAnimation);
+  window.addEventListener("pagehide", shutdown);
 }
 
 function handleToolResult(params: {
@@ -985,7 +1149,7 @@ function handleToolResult(params: {
   [key: string]: unknown;
 }): void {
   if (params.isError) {
-    showError(resultText(params) || "The motion tool returned an error.");
+    showError(errorInfo(params).message);
     setLoading(false);
     return;
   }
@@ -1000,6 +1164,13 @@ async function connect(): Promise<void> {
     await app.connect();
     applyHostContext(app.getHostContext() ?? null);
     updateFullscreenButton();
+    const saved = app.getHostContext()?.viewState;
+    if (saved && typeof saved === "object" && !state.motion) {
+      const record = saved as Record<string, unknown>;
+      if (typeof record.motionId === "string" && record.motionId.length > 0) {
+        void loadMotion(record.motionId);
+      }
+    }
   } catch (error) {
     showError(
       `This preview needs an MCP Apps host. ${errorMessage(error)}`,
@@ -1014,6 +1185,11 @@ app.addEventListener("toolresult", (params) => {
 app.addEventListener("hostcontextchanged", () => {
   applyHostContext(app.getHostContext() ?? null);
 });
+
+app.onteardown = async () => {
+  shutdown();
+  return {};
+};
 
 wireEvents();
 setStageBg("checker");

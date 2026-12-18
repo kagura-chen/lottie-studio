@@ -67,7 +67,7 @@ function text(result: Awaited<ReturnType<Client["callTool"]>>): string {
 }
 
 describe("Lottie Studio MCP server", () => {
-  it("lists six tools with the expected UI metadata", async () => {
+  it("lists nine tools with the expected UI metadata", async () => {
     const harness = await openHarness();
     const { tools } = await harness.client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
@@ -77,7 +77,10 @@ describe("Lottie Studio MCP server", () => {
       "get_motion",
       "get_motion_summary",
       "list_motion_templates",
+      "list_motions",
+      "open_motion",
       "update_motion",
+      "wait_motion_events",
     ]);
 
     const create = byName.get("create_motion") as unknown as {
@@ -85,6 +88,18 @@ describe("Lottie Studio MCP server", () => {
     };
     expect(create._meta?.ui?.resourceUri).toBe(UI_RESOURCE_URI);
     expect(create._meta?.ui?.visibility).toEqual(["model", "app"]);
+
+    const update = byName.get("update_motion") as unknown as {
+      _meta?: { ui?: { resourceUri?: string; visibility?: string[] } };
+    };
+    expect(update._meta?.ui?.resourceUri).toBeUndefined();
+    expect(update._meta?.ui?.visibility).toEqual(["model", "app"]);
+
+    const open = byName.get("open_motion") as unknown as {
+      _meta?: { ui?: { resourceUri?: string; visibility?: string[] } };
+    };
+    expect(open._meta?.ui?.resourceUri).toBe(UI_RESOURCE_URI);
+    expect(open._meta?.ui?.visibility).toEqual(["model", "app"]);
 
     const get = byName.get("get_motion") as unknown as {
       _meta?: { ui?: { visibility?: string[]; resourceUri?: string } };
@@ -97,6 +112,18 @@ describe("Lottie Studio MCP server", () => {
     };
     expect(templates._meta?.ui?.visibility).toEqual(["model", "app"]);
     expect(templates._meta?.ui?.resourceUri).toBeUndefined();
+
+    const wait = byName.get("wait_motion_events") as unknown as {
+      _meta?: { ui?: { visibility?: string[]; resourceUri?: string } };
+    };
+    expect(wait._meta?.ui?.visibility).toEqual(["app"]);
+    expect(wait._meta?.ui?.resourceUri).toBeUndefined();
+
+    const list = byName.get("list_motions") as unknown as {
+      _meta?: { ui?: { visibility?: string[]; resourceUri?: string } };
+    };
+    expect(list._meta?.ui?.visibility).toEqual(["model", "app"]);
+    expect(list._meta?.ui?.resourceUri).toBeUndefined();
   });
 
   it("serves the interactive UI resource and lists it", async () => {
@@ -223,6 +250,125 @@ describe("Lottie Studio MCP server", () => {
     expect(fetched.motion.lottie.w).toBe(512);
   });
 
+  it("guards updates with expectedRevision and returns a structured conflict", async () => {
+    const harness = await openHarness();
+    const created = structured(
+      await harness.client.callTool({
+        name: "create_motion",
+        arguments: { templateId: "success-check" },
+      }),
+    );
+    const motionId = String(created.motionId);
+
+    const first = await harness.client.callTool({
+      name: "update_motion",
+      arguments: {
+        motionId,
+        expectedRevision: 1,
+        changes: { durationSec: 1.7 },
+      },
+    });
+    expect(first.isError).not.toBe(true);
+    expect(structured(first).revision).toBe(2);
+
+    const stale = await harness.client.callTool({
+      name: "update_motion",
+      arguments: {
+        motionId,
+        expectedRevision: 1,
+        changes: { colors: { primary: "#000000" } },
+      },
+    });
+    expect(stale.isError).toBe(true);
+    const error = structured(stale) as {
+      error?: { code?: string; details?: { currentRevision?: number } };
+    };
+    expect(error.error?.code).toBe("REVISION_CONFLICT");
+    expect(error.error?.details?.currentRevision).toBe(2);
+    expect(text(stale)).toContain("REVISION_CONFLICT");
+
+    // The rejected update did not change the stored motion.
+    const current = structured(
+      await harness.client.callTool({ name: "get_motion_summary", arguments: { motionId } }),
+    );
+    expect(current.revision).toBe(2);
+    expect(current.durationSec).toBe(1.7);
+    expect(current.colors).toMatchObject({ primary: "#10b981" });
+  });
+
+  it("lists saved motions and reopens one", async () => {
+    const harness = await openHarness();
+    const first = structured(
+      await harness.client.callTool({
+        name: "create_motion",
+        arguments: { templateId: "success-check", name: "First" },
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = structured(
+      await harness.client.callTool({
+        name: "create_motion",
+        arguments: { templateId: "like-heart", name: "Second" },
+      }),
+    );
+
+    const listed = await harness.client.callTool({ name: "list_motions", arguments: { limit: 1 } });
+    expect(listed.isError).not.toBe(true);
+    const payload = structured(listed) as {
+      total: number;
+      motions: Array<{ motionId: string }>;
+    };
+    expect(payload.total).toBe(2);
+    expect(payload.motions).toHaveLength(1);
+    expect(payload.motions[0]?.motionId).toBe(second.motionId);
+    expect(text(listed)).toContain(String(second.motionId));
+
+    const opened = await harness.client.callTool({
+      name: "open_motion",
+      arguments: { motionId: first.motionId },
+    });
+    expect(opened.isError).not.toBe(true);
+    expect(structured(opened).motionId).toBe(first.motionId);
+    expect(structured(opened).preview).toEqual({ resourceUri: UI_RESOURCE_URI });
+  });
+
+  it("waits for a newer revision and times out without a change", async () => {
+    const harness = await openHarness();
+    const created = structured(
+      await harness.client.callTool({
+        name: "create_motion",
+        arguments: { templateId: "success-check" },
+      }),
+    );
+    const motionId = String(created.motionId);
+
+    const timeout = await harness.client.callTool({
+      name: "wait_motion_events",
+      arguments: { motionId, afterRevision: 1, timeoutMs: 150 },
+    });
+    expect(timeout.isError).not.toBe(true);
+    expect(structured(timeout)).toMatchObject({ revision: 1, changed: false });
+
+    const waiting = harness.client.callTool({
+      name: "wait_motion_events",
+      arguments: { motionId, afterRevision: 1, timeoutMs: 2000 },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await harness.client.callTool({
+      name: "update_motion",
+      arguments: { motionId, changes: { durationSec: 1.9 } },
+    });
+    const woken = await waiting;
+    expect(woken.isError).not.toBe(true);
+    expect(structured(woken)).toMatchObject({ revision: 2, changed: true });
+
+    const late = await harness.client.callTool({
+      name: "wait_motion_events",
+      arguments: { motionId, afterRevision: 0, timeoutMs: 150 },
+    });
+    expect(structured(late)).toMatchObject({ revision: 2, changed: true });
+  });
+
   it("returns actionable errors for bad params, empty changes and unknown motions", async () => {
     const harness = await openHarness();
     const badParam = await harness.client.callTool({
@@ -231,6 +377,9 @@ describe("Lottie Studio MCP server", () => {
     });
     expect(badParam.isError).toBe(true);
     expect(text(badParam)).toContain("showRing, pop, strokeWidth, ringWidth");
+    expect((structured(badParam) as { error?: { code?: string } }).error?.code).toBe(
+      "UNKNOWN_PARAM",
+    );
 
     const created = structured(
       await harness.client.callTool({

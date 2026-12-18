@@ -142,14 +142,31 @@ Tool visibility follows the MCP Apps extension: the model only sees tools whose 
 |---|---|---|
 | `list_motion_templates` | model + app | Lists the six templates with `useWhen`, defaults and parameter schemas. |
 | `create_motion` | model + app | Creates a motion from a template, renders the preview. Returns `motionId` + compact summary. |
-| `get_motion_summary` | model | Compact current state (spec, params, quality) for editing in later turns. No Lottie JSON. |
-| `update_motion` | model + app | Semantic changes (template, brand colors, duration, size, background, easing, loop, template params). Refreshes the preview. |
+| `get_motion_summary` | model | Compact current state (spec, params, revision, quality) for editing in later turns. No Lottie JSON. |
+| `update_motion` | model + app | Semantic changes (template, brand colors, duration, size, background, easing, loop, template params). Does not open another preview; the open preview refreshes live. Optional `expectedRevision` guards against overwriting newer edits. |
+| `list_motions` | model + app | Lists saved motions (most recently updated first) so an earlier one can be reopened. |
+| `open_motion` | model + app | Opens an existing motion in the preview (read-only; does not modify it). |
 | `export_motion` | model + app | Writes Lottie JSON + (default) a typed React component into the output directory. |
 | `get_motion` | app only | Returns the full resolved spec, Lottie JSON and quality report for the preview. Hidden from the model. |
+| `wait_motion_events` | app only | Long-poll used by the preview to wait for a newer revision of the open motion. |
 
-`create_motion` / `update_motion` return a summary, never the full Lottie JSON. The preview fetches
-the full document through the app-only tool. This keeps the document out of the model context and
-leaves the animation logic on the server.
+Only `create_motion` and `open_motion` attach the preview UI (`_meta.ui.resourceUri`). `update_motion`
+never opens a new MCP App view; an already-open view long-polls `wait_motion_events` and refreshes
+itself. The tool results return a summary, never the full Lottie JSON; the preview fetches the full
+document through the app-only tool. This keeps the document out of the model context and leaves the
+animation logic on the server.
+
+### Live sync and revision safety
+
+- The preview applies UI edits with `expectedRevision` equal to the revision it loaded. If the model
+  (or another client) changed the motion in the meantime, the server rejects the write with
+  `REVISION_CONFLICT` (including `currentRevision` in the structured error) instead of silently
+  overwriting it. The preview keeps the user's draft and shows a **Reload latest** banner.
+- Model-side updates that arrive while the preview has unsaved edits show a banner rather than
+  replacing the draft. Clean previews refresh automatically.
+- Model tools can pass `expectedRevision` from `get_motion_summary` to get the same protection.
+- The view persists its `motionId` through `ui/set-view-state` when the host supports it, and answers
+  `ui/resource-teardown` before the host removes the iframe.
 
 ## Templates
 
@@ -173,7 +190,7 @@ Shared controls: `name`, `colors`, `durationSec`, `size` (64–1024), `backgroun
 ## The interactive preview
 
 The MCP App resource is `ui://lottie-studio/studio.html` (`text/html;profile=mcp-app`, single
-self-contained HTML file). It is attached to `create_motion` and `update_motion` through
+self-contained HTML file). It is attached to `create_motion` and `open_motion` through
 `_meta.ui.resourceUri`.
 
 What the preview does:
@@ -184,6 +201,9 @@ What the preview does:
   background (including custom), loop, and the template's own options.
 - **Apply** calls `update_motion`, then reloads via `get_motion`, then calls
   `ui/update-model-context` so the agent knows what the user changed.
+- **Live updates**: a hidden app-only long-poll (`wait_motion_events`) refreshes the preview when the
+  model edits the same motion. Unsaved edits are preserved and surfaced with a **Reload latest**
+  banner; stale Apply attempts fail with `REVISION_CONFLICT` and also offer a reload.
 - **Export** calls `export_motion` and shows file paths + the generated component source (with a
   copy button).
 - **Ask agent to integrate** exports if needed and sends a user-role message via `ui/message`, so
@@ -223,7 +243,7 @@ the consuming project (the JSON itself has no runtime dependency beyond a Lottie
 ```bash
 npm run build        # UI (dist/ui/index.html) + server (dist/server)
 npm run preview:host # simulated host over the real protocol (needs a build first)
-npm test             # core + MCP server tests (vitest)
+npm test             # core + MCP server + built-UI protocol tests (vitest)
 npm run typecheck
 npm run dev          # run the server from TypeScript (tsx), UI from dist/
 npm run dev:ui       # Vite dev server for the preview HTML
@@ -237,7 +257,7 @@ src/server/     MCP server (tools/resources), file store, exporters, formatters
 src/app/        MCP App preview (vanilla TS + lottie-web, Vite single-file build)
 src/devhost/    browser host simulator used by scripts/dev-host.mjs
 scripts/        dev host launcher
-tests/          core + server integration tests against a real MCP client/server pair
+tests/          core + server integration tests, plus the built-UI protocol test (jsdom host)
 docs/           rendered template reference
 ```
 
@@ -245,11 +265,13 @@ The core compiles templates to Lottie without a browser. The generated animation
 rendering them with the real `lottie-web` player in a DOM and rasterizing a frame (the images in
 `docs/` were produced that way). The built preview bundle is also exercised end-to-end with a mock
 MCP Apps host (initialize → tool result → app tool calls → update-model-context → export →
-ui/message), including the real server.
+ui/message → teardown), including live refresh and revision conflicts. The UI protocol test reads
+`dist/ui/index.html`, so run `npm run build` before `npm test` to include it (CI and the release
+workflow build first); without a build that test is skipped.
 
 ### CI and releases
 
-- `.github/workflows/ci.yml` runs `npm ci`, typecheck, tests and the production build on every
+- `.github/workflows/ci.yml` runs `npm ci`, typecheck, the production build and tests on every
   push to `main` and pull request.
 - `.github/workflows/release.yml` runs on `v*` tags. It checks that the tag matches
   `package.json`'s version, runs the same checks, builds, packs the npm tarball, creates a GitHub
@@ -273,14 +295,16 @@ tarball contains the built UI/server and only the runtime files.
 ```
 Host agent / model
   ├─ tools/call: list_motion_templates, create_motion, get_motion_summary,
-  │              update_motion, export_motion
+  │              list_motions, open_motion, update_motion, export_motion
   │        │
   │        ▼
   │   MCP server (stdio) ── MotionStore (JSON files) ── core (templates → Lottie) ── export writer
   │        │
   └─ renders ui://lottie-studio/studio.html (MCP App)
            ├─ app-only get_motion → full Lottie JSON + quality
+           ├─ app-only wait_motion_events → live refresh on newer revisions
            ├─ update_motion → semantic edits
+           ├─ ui/set-view-state → remembers the motionId
            ├─ ui/update-model-context → tells the model what the user tuned
            ├─ ui/message → hands integration back to the agent
            └─ export_motion → files in the output directory
@@ -290,12 +314,12 @@ Host agent / model
 
 - **Templates, not arbitrary authoring.** Six curated scenes; structural edits happen through
   template params / semantic update fields. Raw Lottie JSON stays an implementation detail.
-- **One view per tool call.** A model-initiated `update_motion` may open a fresh view in hosts that
-  do not reuse views; motion state persists server-side under its `motionId`.
 - **Local stdio only.** No hosted HTTP transport, OAuth, or manifest/marketplace packaging yet.
 - **Export formats are Lottie JSON + React TSX.** GIF/APNG/MP4 render farms are not built.
 - **Single-process file store.** Concurrent server processes sharing one data directory are not
-  coordinated.
+  coordinated; live events and revision waits are in-process only. One server instance sees its own
+  updates reliably; multiple host processes sharing a data directory do not live-sync with each
+  other. Writes are atomic (temp file + rename).
 - **No own accounts/community/explore**, by product decision. If those are wanted later, they belong
   in a separate web surface, not in the MCP server.
 

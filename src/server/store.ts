@@ -1,5 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import {
   changesAreEmpty,
@@ -38,6 +46,7 @@ export class MotionStore {
   readonly motionsDir: string;
   private readonly now: () => Date;
   private readonly motions = new Map<string, StoredMotion>();
+  private readonly waiters = new Map<string, Set<() => void>>();
 
   constructor(options: MotionStoreOptions) {
     this.dataDir = path.resolve(options.dataDir);
@@ -93,7 +102,19 @@ export class MotionStore {
 
   private persist(stored: StoredMotion): void {
     mkdirSync(this.motionsDir, { recursive: true });
-    writeFileSync(this.fileFor(stored.spec.id), JSON.stringify(stored, null, 2), "utf8");
+    const target = this.fileFor(stored.spec.id);
+    const temp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+    try {
+      writeFileSync(temp, JSON.stringify(stored, null, 2), "utf8");
+      renameSync(temp, target);
+    } catch (error) {
+      try {
+        unlinkSync(temp);
+      } catch {
+        // The temp file may not exist if the write itself failed.
+      }
+      throw error;
+    }
   }
 
   create(input: CreateMotionInput): StoredMotion {
@@ -127,11 +148,22 @@ export class MotionStore {
     return stored;
   }
 
-  update(id: string, changes: MotionChanges): StoredMotion {
+  update(id: string, changes: MotionChanges, expectedRevision?: number): StoredMotion {
     if (changesAreEmpty(changes)) {
       throw new StudioError("INVALID_REQUEST", "Provide at least one field to change.");
     }
     const current = this.get(id);
+    if (expectedRevision !== undefined && expectedRevision !== current.spec.revision) {
+      throw new StudioError(
+        "REVISION_CONFLICT",
+        `The motion changed on the server (current revision ${current.spec.revision}, expected ${expectedRevision}). Reload the latest state and reapply your changes.`,
+        {
+          motionId: id,
+          currentRevision: current.spec.revision,
+          expectedRevision,
+        },
+      );
+    }
     const content = updateContent(current.spec, changes);
     const { lottie, quality } = compileContent(content);
     const spec: MotionSpec = {
@@ -143,7 +175,52 @@ export class MotionStore {
     const stored: StoredMotion = { spec, lottie, quality };
     this.persist(stored);
     this.motions.set(spec.id, stored);
+    this.notifyChange(id);
     return stored;
+  }
+
+  /**
+   * Resolve true when this motion receives an update, or false after the
+   * timeout / request abort. Callers should re-read the store after resolving
+   * because the revision may already have changed.
+   */
+  waitForChange(id: string, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let members: Set<() => void> | undefined;
+      const finish = (changed: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== undefined) clearTimeout(timer);
+        if (members) {
+          members.delete(wake);
+          if (members.size === 0) this.waiters.delete(id);
+        }
+        signal?.removeEventListener("abort", onAbort);
+        resolve(changed);
+      };
+      const wake = () => finish(true);
+      const onAbort = () => finish(false);
+      if (signal?.aborted) {
+        finish(false);
+        return;
+      }
+      timer = setTimeout(() => finish(false), Math.max(1, timeoutMs));
+      members = this.waiters.get(id);
+      if (!members) {
+        members = new Set();
+        this.waiters.set(id, members);
+      }
+      members.add(wake);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  private notifyChange(id: string): void {
+    const members = this.waiters.get(id);
+    if (!members) return;
+    for (const wake of [...members]) wake();
   }
 
   list(): StoredMotion[] {
