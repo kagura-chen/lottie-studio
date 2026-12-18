@@ -1,9 +1,29 @@
 {
   "name": "lottie-studio-mcp",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "Lottie Studio — branded UI micro-motions for coding agents. An MCP server with an interactive MCP App.",
+  "license": "MIT",
+  "homepage": "https://github.com/kagura-chen/lottie-studio#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kagura-chen/lottie-studio.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kagura-chen/lottie-studio/issues"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "mcp-app",
+    "model-context-protocol",
+    "lottie",
+    "lottie-web",
+    "motion-design",
+    "ui-animation",
+    "ai-agents",
+    "developer-tools"
+  ],
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
   },
@@ -19,7 +39,20 @@
     "start": "node dist/server/index.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "preview:host": "node scripts/dev-host.mjs"
+    "preview:host": "node scripts/dev-host.mjs",
+    "prepack": "npm run build"
+  },
+  "files": [
+    "dist/core",
+    "dist/server",
+    "dist/ui",
+    "docs",
+    "LICENSE",
+    "README.md",
+    "PRODUCT.md"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.6.0",

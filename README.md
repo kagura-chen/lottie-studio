@@ -6,6 +6,9 @@ Lottie Studio is an MCP server with an interactive MCP App. The reasoning agent 
 (Claude, ChatGPT, VS Code, Goose, …); Lottie Studio provides the motion engine, a curated template
 library, a visual preview you can tune, and production-ready exports.
 
+[![CI](https://github.com/kagura-chen/lottie-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/kagura-chen/lottie-studio/actions/workflows/ci.yml)
+[![Release](https://github.com/kagura-chen/lottie-studio/actions/workflows/release.yml/badge.svg)](https://github.com/kagura-chen/lottie-studio/actions/workflows/release.yml)
+
 ![Six curated templates](docs/templates-grid.png)
 
 ## What it is
@@ -36,7 +39,7 @@ an asset that lands in the user's project.
 > network requests; all scripts/styles are inlined and the only requested permission is
 > `clipboard-write`.
 
-## Quickstart
+## From source
 
 ```bash
 npm install
@@ -48,6 +51,20 @@ npm run preview:host   # http://127.0.0.1:8788
 MCP Apps protocol (AppBridge + in-process MCP client), so the whole loop can be exercised without a
 host: create a preview, tune it in the app, apply changes, watch the model context update, export,
 and ask the simulated agent to integrate it. It is not the product UI.
+
+### From npm
+
+The release workflow publishes the package as **`lottie-studio-mcp`** when the repository's
+`NPM_TOKEN` secret is configured (see [CI and releases](#ci-and-releases)). Once a release exists:
+
+```bash
+npx -y lottie-studio-mcp --output-dir /absolute/path/to/your/project/lottie-exports
+# or
+npm install -g lottie-studio-mcp
+```
+
+In a host config, use `"command": "npx"` and `"args": ["-y", "lottie-studio-mcp", ...]`, or the
+globally installed `lottie-studio-mcp` command, instead of the source path below.
 
 ### Connect to a real host
 
@@ -81,6 +98,24 @@ claude mcp add lottie-studio -- node /absolute/path/to/lottie-studio/dist/server
 Other hosts use their own MCP server registration UI; the command, arguments and environment are
 the same. `dist/ui/index.html` must sit next to `dist/server/` (both are produced by
 `npm run build`).
+
+With the npm release, the same host entry can be:
+
+```json
+{
+  "mcpServers": {
+    "lottie-studio": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "lottie-studio-mcp",
+        "--output-dir",
+        "/absolute/path/to/your/project/lottie-exports"
+      ]
+    }
+  }
+}
+```
 
 ### CLI
 
@@ -212,6 +247,27 @@ rendering them with the real `lottie-web` player in a DOM and rasterizing a fram
 MCP Apps host (initialize → tool result → app tool calls → update-model-context → export →
 ui/message), including the real server.
 
+### CI and releases
+
+- `.github/workflows/ci.yml` runs `npm ci`, typecheck, tests and the production build on every
+  push to `main` and pull request.
+- `.github/workflows/release.yml` runs on `v*` tags. It checks that the tag matches
+  `package.json`'s version, runs the same checks, builds, packs the npm tarball, creates a GitHub
+  Release with the tarball attached, and publishes to npm when `NPM_TOKEN` is configured.
+
+To cut a release:
+
+```bash
+# bump the version (creates a commit and a vX.Y.Z tag)
+npm version patch
+git push && git push --tags
+```
+
+Add an `NPM_TOKEN` repository secret (an npm token with publish rights for `lottie-studio-mcp`) to
+enable the npm publish step. Without it, the workflow still creates the GitHub Release and skips
+npm publishing with a notice. The package manifest (`files`, `bin`, `prepack`) is set up so the
+tarball contains the built UI/server and only the runtime files.
+
 ### How the pieces fit
 
 ```
@@ -244,3 +300,7 @@ Host agent / model
   in a separate web surface, not in the MCP server.
 
 See [PRODUCT.md](PRODUCT.md) for the product thesis and non-goals behind these choices.
+
+## License
+
+MIT
